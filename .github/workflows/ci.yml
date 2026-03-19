@@ -1,0 +1,86 @@
+name: Platform Infrastructure Tests
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  test-infrastructure:
+    runs-on: ubuntu-22.04
+    steps:
+    - uses: actions/checkout@ac593985615ec2ede58e132d2e21d2b1cbd6127c # v3.3.0
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@1122a7f55b2d132da787d55c7a6b29cba52554a3 # v2.5.0
+
+    - name: Build Base Images
+      run: |
+        docker build -t local/python-uv-base base-images/python-uv-base
+      working-directory: platform
+
+    - name: Boot Shared Infrastructure
+      run: |
+        docker network create app_network
+        cd platform/shared-infra && docker compose up -d
+    
+    - name: Validate Infrastructure Health
+      run: |
+        ./platform/scripts/wait_for_health.sh http://localhost:3903/metrics
+        ./platform/shared-infra/scripts/check_stack.sh
+
+    - name: Scaffold Flask App
+      run: |
+        ./platform/cli.py --framework flask --name test-flask --port 5001
+
+    - name: Test Flask App
+      run: |
+        cd platform/apps/test-flask
+        # Linting
+        pip install ruff
+        ruff check .
+        # Normally would run tests here, we'll just check compose config is valid as a smoke test
+        docker compose config
+        
+        # Run Pytest with coverage
+        pip install -r requirements.txt
+        pytest --cov=app --cov=workers tests/
+        # E2E Live Integration Test
+        # E2E Live Integration Test (verifies Postgres, Redis, S3 connectivity)
+        docker compose up -d
+        ../../scripts/wait_for_health.sh http://localhost:5001/health
+        curl --fail http://localhost:5001/health | grep '"database": "ok"' || exit 1
+        curl --fail http://localhost:5001/health | grep '"redis": "ok"' || exit 1
+        curl --fail http://localhost:5001/health | grep '"s3": "ok"' || exit 1
+        docker compose down
+
+    - name: Scaffold Node App
+      run: |
+        ./platform/cli.py --framework node --name test-node --port 3001 --non-interactive
+
+    - name: Test Node App
+      run: |
+        cd platform/apps/test-node
+        npm install
+        # Linting
+        npm run lint
+        npm test
+        
+        # E2E Live Integration Test
+        docker compose up -d
+        ../../scripts/wait_for_health.sh http://localhost:3001/
+        curl --fail http://localhost:3001/health || exit 1
+        docker compose down
+
+    - name: Scaffold Flutter App
+      run: |
+        ./platform/cli.py --framework flutter --name test-flutter --port 4001 --non-interactive
+
+    - name: Test Flutter App
+      run: |
+        cd platform/apps/test-flutter
+        # Verify Dockerfile is present and uses optimized base
+        grep "ghcr.io/cirruslabs/flutter:stable" Dockerfile
+        # Smoke test: check compose config
+        docker compose config
