@@ -1,0 +1,65 @@
+version: '3.8'
+
+x-env-mapping: &env-mapping
+  PROJECT_NAME: ${PROJECT_NAME:-my_node_project}
+  PROJECT_DB: ${PROJECT_DB:-my_node_project_db}
+  MONGO_URL: mongodb://root:rootpassword@shared-mongo:27017/${PROJECT_DB:-my_node_project_db}?authSource=admin
+  REDIS_URL: redis://shared-redis:6379/${REDIS_DB_INDEX:-2}
+  S3_ENDPOINT_URL: http://shared-s3:3900
+  S3_BUCKETS: ${S3_BUCKETS:-${PROJECT_NAME:-my_node_project}-uploads}
+  SHARED_S3_ACCESS_KEY: ${SHARED_S3_ACCESS_KEY:-admin}
+  SHARED_S3_SECRET_KEY: ${SHARED_S3_SECRET_KEY:-admin}
+
+services:
+  bootstrap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${PROJECT_NAME:-my_node_project}-bootstrap
+    profiles:
+      - bootstrap
+    environment:
+      <<: *env-mapping
+      PG_HOST: shared-postgres
+      PG_PORT: "5432"
+    volumes:
+      - ./scripts:/app/scripts:ro
+    networks:
+      - data_network
+    command: node /app/scripts/bootstrap_resources.js
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${PROJECT_NAME:-my_node_project}-app
+    restart: unless-stopped
+    environment:
+      <<: *env-mapping
+      NODE_ENV: development
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    volumes:
+      - .:/app
+      - /app/node_modules
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - app_network
+      - data_network
+    command: npm start
+
+networks:
+  app_network:
+    external: true
+    name: app_network
+  data_network:
+    external: true
+    name: data_network
