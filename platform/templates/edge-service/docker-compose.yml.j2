@@ -1,0 +1,26 @@
+version: '3.8'
+
+services:
+  edge-app:
+    build:
+      context: .
+      dockerfile: Dockerfile.edge
+    container_name: {{ app_name }}
+    restart: unless-stopped
+    ports:
+      - "{{ port }}:8080"
+    environment:
+      - PROJECT_NAME={{ app_name }}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4317
+    deploy:
+      resources:
+        limits:
+          memory: 32M # Strict edge memory limit
+          cpus: '0.2' # Strict edge CPU limit
+    networks:
+      - ridp_app_network
+
+networks:
+  ridp_app_network:
+    external: true
+    name: ridp_app_network
