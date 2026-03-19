@@ -1,0 +1,93 @@
+version: '3.8'
+
+x-env-mapping: &env-mapping
+  PROJECT_NAME: ${PROJECT_NAME:-my_project}
+  PROJECT_DB: ${PROJECT_DB:-my_project_db}
+  APP_DB_USER: ${APP_DB_USER:-my_project_user}
+  APP_DB_PASSWORD: ${APP_DB_PASSWORD:-my_project_pass}
+  DATABASE_URL: postgresql://${APP_DB_USER:-my_project_user}:${APP_DB_PASSWORD:-my_project_pass}@shared-postgres:5432/${PROJECT_DB:-my_project_db}
+  MONGO_URL: mongodb://root:rootpassword@shared-mongo:27017/${PROJECT_DB:-my_project_db}?authSource=admin
+  REDIS_URL: redis://shared-redis:6379/${REDIS_DB_INDEX:-0}
+  CELERY_BROKER_URL: redis://shared-redis:6379/${CELERY_DB_INDEX:-1}
+  S3_ENDPOINT_URL: http://shared-s3:3900
+  S3_BUCKETS: ${S3_BUCKETS:-${PROJECT_NAME:-my_project}-uploads}
+  FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:?FLASK_SECRET_KEY must be set in .env or CI}
+  SHARED_POSTGRES_USER: ${SHARED_POSTGRES_USER:-postgres}
+  SHARED_POSTGRES_PASSWORD: ${SHARED_POSTGRES_PASSWORD:-postgres}
+  SHARED_S3_ACCESS_KEY: ${SHARED_S3_ACCESS_KEY:-admin}
+  SHARED_S3_SECRET_KEY: ${SHARED_S3_SECRET_KEY:-admin}
+
+services:
+  # The bootstrap service orchestrates DB and S3 initialization.
+  # Run it manually via: docker compose run --rm bootstrap
+  bootstrap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${PROJECT_NAME:-my_project}-bootstrap
+    profiles:
+      - bootstrap
+    environment:
+      <<: *env-mapping
+      PG_HOST: shared-postgres
+      PG_PORT: "5432"
+    volumes:
+      - ./scripts:/app/scripts:ro
+    networks:
+      - data_network
+    command: python /app/scripts/bootstrap_resources.py
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${PROJECT_NAME:-my_project}-app
+    restart: unless-stopped
+    environment:
+      <<: *env-mapping
+      FLASK_ENV: development
+    ports:
+      - "127.0.0.1:${APP_PORT:-5000}:5000"
+    volumes:
+      - ./app:/app/app
+      - ./workers:/app/workers
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - app_network
+      - data_network
+    command: python -m flask --app app/app.py run --host=0.0.0.0 --port=5000 --debug
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${PROJECT_NAME:-my_project}-worker
+    restart: unless-stopped
+    environment:
+      <<: *env-mapping
+    volumes:
+      - ./app:/app/app
+      - ./workers:/app/workers
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      - data_network
+    command: sh -c "while ! python -c 'import socket; socket.create_connection((\"shared-redis\", 6379), timeout=1)'; do sleep 1; done; celery -A workers.celery_app worker --loglevel=info"
+
+networks:
+  app_network:
+    external: true
+    name: app_network
+  data_network:
+    external: true
+    name: data_network
