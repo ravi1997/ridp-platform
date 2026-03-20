@@ -11,9 +11,19 @@
 # ------------------------------------------------------------------------------
 # Nested Application Repositories
 # ------------------------------------------------------------------------------
-# Ignore .git directories of nested app repositories (they will have their own repos)
+# Ignore nested app repositories (they will have their own repos)
+apps/
+# Ignore .git directories of nested app repositories (redundant if apps/ is ignored but good practice)
 apps/*/.git/
 apps/*/.gitignore
+
+# ------------------------------------------------------------------------------
+# Virtual Environments
+# ------------------------------------------------------------------------------
+env/
+venv/
+.env/
+.venv/
 
 # ------------------------------------------------------------------------------
 # Sensitive Files (NEVER COMMIT)
